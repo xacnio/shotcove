@@ -4,6 +4,8 @@ mod dialogs;
 mod onboarding;
 mod overlays;
 pub mod platform;
+#[cfg(all(debug_assertions, windows))]
+pub mod store_screenshots;
 pub mod updates;
 
 pub use dialogs::{DocModal, Document, WhatsNew};

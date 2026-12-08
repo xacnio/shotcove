@@ -15,6 +15,9 @@ pub fn px(value: f32) -> Pixels {
 }
 
 fn system_text_scale() -> f32 {
+    if crate::engine::store_screenshots() {
+        return 1.;
+    }
     #[cfg(all(windows, not(test)))]
     {
         use windows::{
@@ -50,6 +53,11 @@ fn hwnd(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
         }
         _ => None,
     }
+}
+
+#[cfg(all(debug_assertions, windows))]
+pub fn window_id(window: &Window) -> Option<u32> {
+    hwnd(window).map(|hwnd| hwnd.0 as usize as u32)
 }
 
 /// Hides the window and its taskbar entry.
@@ -218,7 +226,10 @@ fn transparency_enabled() -> bool {
 /// Windows 11 only.
 pub fn frost(window: &Window) {
     #[cfg(windows)]
-    if let Some(hwnd) = hwnd(window).filter(|_| transparency_enabled()) {
+    if let Some(hwnd) = hwnd(window)
+        // Pictures of the window cannot include the backdrop.
+        .filter(|_| transparency_enabled() && !crate::engine::store_screenshots())
+    {
         use windows::Win32::{
             Graphics::Dwm::{
                 DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_TRANSIENTWINDOW,

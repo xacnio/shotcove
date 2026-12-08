@@ -322,6 +322,10 @@ impl Shortcuts {
     pub fn reload(&mut self) -> Option<String> {
         let _ = self.manager.unregister_all(&self.registered);
         self.registered.clear();
+        // The pictures must not depend on which keys other programs hold.
+        if crate::engine::store_screenshots() {
+            return None;
+        }
         let settings = current_config();
         let mut shortcuts = Vec::new();
         if settings.hotkeys_enabled {

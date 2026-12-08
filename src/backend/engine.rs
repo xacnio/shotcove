@@ -66,6 +66,11 @@ pub fn sandbox() -> Option<PathBuf> {
         .flatten()
 }
 
+/// Set while `--store-screenshots` shows its demo content.
+pub fn store_screenshots() -> bool {
+    sandbox().is_some() && std::env::var_os("SHOTCOVE_STORE_SCREENSHOTS").is_some()
+}
+
 /// The shared Drive client. A sandbox never sees the stored account.
 pub fn drive() -> Arc<DriveClient> {
     let mut slot = DRIVE.lock().unwrap();

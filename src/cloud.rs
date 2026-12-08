@@ -98,7 +98,7 @@ pub fn follow_engine(cx: &mut Context<Gallery>) {
 
 impl Gallery {
     pub fn list_drive(&mut self, cx: &mut Context<Self>) {
-        if !self.view.drive_connected || self.cloud_busy {
+        if !self.view.drive_connected || self.cloud_busy || engine::store_screenshots() {
             return;
         }
         self.cloud_busy = true;

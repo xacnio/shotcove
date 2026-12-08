@@ -279,6 +279,19 @@ impl DriveClient {
         }
     }
 
+    /// Shows an account that exists only in memory.
+    #[cfg(all(debug_assertions, windows))]
+    pub fn set_demo_account(&self, email: &str, name: &str) {
+        *self.tokens.lock().unwrap() = Some(Tokens {
+            access_token: String::new(),
+            refresh_token: String::new(),
+            expires_at: i64::MAX,
+            account_email: Some(email.into()),
+            account_name: Some(name.into()),
+            account_photo: None,
+        });
+    }
+
     /// Interrupts a pending `authorize()`.
     pub fn cancel_authorize(&self) {
         if let Some(flag) = self.auth_cancel.lock().unwrap().as_ref() {

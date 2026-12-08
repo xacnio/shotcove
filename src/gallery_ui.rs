@@ -401,7 +401,7 @@ fn fetch_quota(cx: &mut Context<Gallery>) {
             .background_executor()
             .spawn(async move {
                 let drive = crate::engine::drive();
-                if !drive.is_connected() {
+                if !drive.is_connected() || crate::engine::store_screenshots() {
                     return None;
                 }
                 let settings = crate::current_config();

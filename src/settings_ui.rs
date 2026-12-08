@@ -174,6 +174,13 @@ impl SettingsView {
         }
     }
 
+    #[cfg(all(debug_assertions, windows))]
+    pub fn show_page(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(page) = Page::ALL.into_iter().find(|page| page.key() == key) {
+            self.show(page, cx);
+        }
+    }
+
     fn show(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
         self.format_open = false;

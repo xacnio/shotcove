@@ -487,6 +487,10 @@ impl Render for Gallery {
 }
 
 fn main() {
+    #[cfg(all(debug_assertions, windows))]
+    if application::store_screenshots::launch() {
+        return;
+    }
     // Flags are not file paths.
     let initial_image = std::env::args_os()
         .skip(1)
@@ -577,7 +581,9 @@ fn main() {
                             window_state::remember("main", window)
                         })
                         .detach();
-                        engine::start();
+                        if !engine::store_screenshots() {
+                            engine::start();
+                        }
                         gallery.view.drive_files = engine::cached_list();
                         gallery.list_drive(cx);
                         if let Some(launches) = launches {
@@ -606,5 +612,9 @@ fn main() {
                 cx.activate(true);
             }
             application::startup(visible, cx);
+            #[cfg(all(debug_assertions, windows))]
+            if engine::store_screenshots() {
+                application::store_screenshots::run(cx);
+            }
         });
 }
