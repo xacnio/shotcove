@@ -613,6 +613,9 @@ fn main() {
                 cx.activate(true);
             }
             application::startup(visible, cx);
+            if !visible {
+                ui::trim_memory();
+            }
             #[cfg(all(debug_assertions, windows))]
             if engine::store_screenshots() {
                 application::store_screenshots::run(cx);

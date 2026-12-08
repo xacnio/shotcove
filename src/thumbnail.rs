@@ -1,4 +1,4 @@
-use gpui::{App, Asset, ImageCacheError, ImageSource, RenderImage};
+use gpui::{App, Asset, ImageCacheError, ImageSource, RenderImage, Window};
 use std::future::Future;
 use std::{
     path::{Path, PathBuf},
@@ -91,19 +91,52 @@ fn render(image: image::DynamicImage) -> Arc<RenderImage> {
 
 type LocalKey = (PathBuf, Option<SystemTime>, Size);
 
-/// LRU cache of card images.
-const BUDGET: usize = 256 * 1024 * 1024;
+/// Decoded pictures GPUI keeps, so they can be dropped again.
+#[derive(Clone, PartialEq, Debug)]
+enum Key {
+    Card(LocalKey),
+    Full(PathBuf),
+    Drive(String, u32),
+}
 
+impl Key {
+    fn is_large(&self) -> bool {
+        matches!(self, Key::Full(_)) || matches!(self, Key::Drive(_, size) if *size > 480)
+    }
+
+    fn forget(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Key::Card(key) => forget::<Thumbnail>(key, window, cx),
+            Key::Full(path) => forget::<Full>(path, window, cx),
+            Key::Drive(id, size) => forget::<DriveThumbnail>(&(id.clone(), *size), window, cx),
+        }
+    }
+}
+
+fn forget<A>(source: &A::Source, window: &mut Window, cx: &mut App)
+where
+    A: Asset<Output = Result<Arc<RenderImage>, ImageCacheError>>,
+{
+    if let Some(Ok(image)) = window.get_asset::<A>(source, cx) {
+        cx.drop_image(image, Some(window));
+    }
+    cx.remove_asset::<A>(source);
+}
+
+const CARD_BUDGET: usize = 128 * 1024 * 1024;
+/// Previews are megabytes each.
+const LARGE_BUDGET: usize = 64 * 1024 * 1024;
+
+/// Least recently drawn first, with byte sizes.
 #[derive(Default)]
 struct Recent {
-    /// Oldest first, with byte sizes.
-    order: Vec<(LocalKey, usize)>,
+    order: Vec<(Key, usize)>,
     total: usize,
 }
 
 impl Recent {
     /// Marks as used and returns evictions.
-    fn touch(&mut self, key: &LocalKey, bytes: usize, budget: usize) -> Vec<LocalKey> {
+    fn touch(&mut self, key: &Key, bytes: usize, budget: usize) -> Vec<Key> {
         match self.order.iter().rposition(|(other, _)| other == key) {
             Some(at) => {
                 let entry = self.order.remove(at);
@@ -122,28 +155,59 @@ impl Recent {
         }
         dropped
     }
+
+    fn clear(&mut self) -> Vec<Key> {
+        self.total = 0;
+        self.order.drain(..).map(|(key, _)| key).collect()
+    }
 }
 
-static RECENT: std::sync::LazyLock<std::sync::Mutex<Recent>> =
+/// Cards and previews, so a preview cannot push the grid out.
+static RECENT: std::sync::LazyLock<std::sync::Mutex<[Recent; 2]>> =
     std::sync::LazyLock::new(Default::default);
 
-pub fn source(path: PathBuf, modified: Option<SystemTime>, size: Size) -> ImageSource {
-    let key = (path, modified, size);
+fn keep(key: &Key, image: &RenderImage, window: &mut Window, cx: &mut App) {
+    let size = image.size(0);
+    let bytes = (i32::from(size.width) * i32::from(size.height) * 4) as usize;
+    let large = key.is_large();
+    let budget = if large { LARGE_BUDGET } else { CARD_BUDGET };
+    let dropped = RECENT.lock().unwrap()[usize::from(large)].touch(key, bytes, budget);
+    for old in dropped {
+        old.forget(window, cx);
+    }
+}
+
+/// Drops every decoded picture. They load again when next drawn.
+pub fn release(window: &mut Window, cx: &mut App) {
+    let dropped: Vec<Key> = RECENT
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .flat_map(Recent::clear)
+        .collect();
+    for key in dropped {
+        key.forget(window, cx);
+    }
+    window.refresh();
+}
+
+fn cached<A>(source: A::Source, key: Key) -> ImageSource
+where
+    A: Asset<Output = Result<Arc<RenderImage>, ImageCacheError>>,
+    A::Source: Send + Sync + 'static,
+{
     ImageSource::Custom(Arc::new(move |window, cx| {
-        let loaded = window.use_asset::<Thumbnail>(&key, cx);
+        let loaded = window.use_asset::<A>(&source, cx);
         if let Some(Ok(image)) = &loaded {
-            let size = image.size(0);
-            let bytes = (i32::from(size.width) * i32::from(size.height) * 4) as usize;
-            let dropped = RECENT.lock().unwrap().touch(&key, bytes, BUDGET);
-            for old in dropped {
-                if let Some(Ok(image)) = window.get_asset::<Thumbnail>(&old, cx) {
-                    cx.drop_image(image, Some(window));
-                }
-                cx.remove_asset::<Thumbnail>(&old);
-            }
+            keep(&key, image, window, cx);
         }
         loaded
     }))
+}
+
+pub fn source(path: PathBuf, modified: Option<SystemTime>, size: Size) -> ImageSource {
+    let key = (path, modified, size);
+    cached::<Thumbnail>(key.clone(), Key::Card(key))
 }
 
 struct Thumbnail;
@@ -168,9 +232,7 @@ impl Asset for Thumbnail {
 }
 
 pub fn full_source(path: PathBuf) -> ImageSource {
-    ImageSource::Custom(Arc::new(move |window, cx| {
-        window.use_asset::<Full>(&path, cx)
-    }))
+    cached::<Full>(path.clone(), Key::Full(path))
 }
 
 struct Full;
@@ -188,10 +250,7 @@ impl Asset for Full {
 }
 
 pub fn drive_source(id: String, size: u32) -> ImageSource {
-    let key = (id, size);
-    ImageSource::Custom(Arc::new(move |window, cx| {
-        window.use_asset::<DriveThumbnail>(&key, cx)
-    }))
+    cached::<DriveThumbnail>((id.clone(), size), Key::Drive(id, size))
 }
 
 struct DriveThumbnail;
@@ -228,7 +287,7 @@ mod tests {
 
     #[test]
     fn the_least_recently_drawn_pictures_are_dropped() {
-        let key = |name: &str| (PathBuf::from(name), None, Size::CARD);
+        let key = |name: &str| Key::Full(PathBuf::from(name));
         let mut recent = Recent::default();
         assert!(recent.touch(&key("a"), 40, 100).is_empty());
         assert!(recent.touch(&key("b"), 40, 100).is_empty());

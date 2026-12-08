@@ -134,6 +134,8 @@ static STATE: Mutex<State> = Mutex::new(State {
     errors: 0,
 });
 static VERSION: AtomicU64 = AtomicU64::new(0);
+static SIGNAL: std::sync::LazyLock<(async_channel::Sender<()>, async_channel::Receiver<()>)> =
+    std::sync::LazyLock::new(|| async_channel::bounded(1));
 
 pub fn state() -> MutexGuard<'static, State> {
     STATE
@@ -148,6 +150,12 @@ pub fn version() -> u64 {
 
 pub fn changed() {
     VERSION.fetch_add(1, Ordering::Relaxed);
+    let _ = SIGNAL.0.try_send(());
+}
+
+/// Change signal for the gallery; bursts collapse into one.
+pub fn signals() -> async_channel::Receiver<()> {
+    SIGNAL.1.clone()
 }
 
 fn edit<T>(change: impl FnOnce(&mut State) -> T) -> T {

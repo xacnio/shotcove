@@ -270,23 +270,17 @@ pub fn init(gallery: &mut Gallery, window: &mut Window, cx: &mut Context<Gallery
         }
     })
     .detach();
-    // Transfers run on other threads, so poll.
+    // Transfers run on other threads.
+    let signals = crate::transfers::signals();
     cx.spawn(async move |gallery, cx| {
-        let mut seen = crate::transfers::version();
-        loop {
+        while signals.recv().await.is_ok() {
+            if gallery.update(cx, |_, cx| cx.notify()).is_err() {
+                break;
+            }
+            // Progress arrives far faster than it is worth drawing.
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(300))
                 .await;
-            let version = crate::transfers::version();
-            let alive = gallery.update(cx, |_, cx| {
-                if version != seen {
-                    cx.notify();
-                }
-            });
-            if alive.is_err() {
-                break;
-            }
-            seen = version;
         }
     })
     .detach();

@@ -23,6 +23,8 @@ use unicode_normalization::UnicodeNormalization as _;
 
 static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
+        // The work is network bound.
+        .worker_threads(4)
         .enable_all()
         .build()
         .expect("start the sync runtime")

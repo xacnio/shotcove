@@ -61,7 +61,31 @@ pub fn window_id(window: &Window) -> Option<u32> {
 }
 
 /// Hides the window and its taskbar entry.
+/// Hands memory back to the system once the app has settled in the tray. Pages that
+/// are still needed fault back in when the window returns.
+pub fn trim_memory() {
+    #[cfg(windows)]
+    std::thread::spawn(|| {
+        use windows::Win32::System::{
+            Memory::SetProcessWorkingSetSizeEx, Threading::GetCurrentProcess,
+        };
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        // SAFETY: the pseudo handle is this process; (-1, -1) only empties its working set.
+        unsafe {
+            let _ = SetProcessWorkingSetSizeEx(
+                GetCurrentProcess(),
+                usize::MAX,
+                usize::MAX,
+                Default::default(),
+            );
+        }
+    });
+}
+
 pub fn hide(window: &mut Window, cx: &mut gpui::App) {
+    // Nothing needs the decoded pictures while the window is away.
+    crate::thumbnail::release(window, cx);
+    trim_memory();
     #[cfg(windows)]
     {
         use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};

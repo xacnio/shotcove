@@ -210,10 +210,7 @@ pub fn clear_cache() -> u64 {
 }
 
 pub fn run<T>(future: impl std::future::Future<Output = Result<T>>) -> Result<T> {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?
-        .block_on(future)
+    crate::engine::runtime().block_on(future)
 }
 
 fn config_dir() -> Result<PathBuf> {

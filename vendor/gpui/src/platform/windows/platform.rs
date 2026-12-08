@@ -248,7 +248,19 @@ impl WindowsPlatform {
             .spawn(move || {
                 let vsync_provider = VSyncProvider::new();
                 loop {
-                    vsync_provider.wait_for_vsync();
+                    // Shotcove: without a window on screen there is nothing to pace, and waking
+                    // at the refresh rate keeps the processor from resting while in the tray.
+                    let on_screen = all_windows.upgrade().is_some_and(|windows| {
+                        windows.read().iter().any(|hwnd| unsafe {
+                            IsWindowVisible(hwnd.as_raw()).as_bool()
+                                && !IsIconic(hwnd.as_raw()).as_bool()
+                        })
+                    });
+                    if on_screen {
+                        vsync_provider.wait_for_vsync();
+                    } else {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
                     if check_device_lost(&directx_device.device) {
                         handle_gpu_device_lost(
                             &mut directx_device,
