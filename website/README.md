@@ -1,7 +1,7 @@
 # Shotcove website
 
-Marketing/docs site for Shotcove. Vite + React, same color palette and font as
-the desktop app (`src/styles.css`). Deployed to GitHub Pages from
+Marketing/docs site for Shotcove, built with Vite + React.
+Deployed to GitHub Pages from
 `.github/workflows/deploy-docs.yml`.
 
 ```bash
