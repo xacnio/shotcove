@@ -132,6 +132,13 @@ impl Overlays {
         .detach();
     }
 
+    /// The startup check finished.
+    pub fn update_found(&mut self, cx: &mut Context<Self>) {
+        if self.onboarding.is_none() && self.legal.is_none() && self.whats_new.is_none() {
+            self.offer_update(cx);
+        }
+    }
+
     /// Once per version.
     fn offer_update(&mut self, cx: &mut Context<Self>) {
         let Some(update) = updates::pending() else {

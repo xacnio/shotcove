@@ -72,7 +72,7 @@ Shotcove lives in your system tray. Hit a shortcut to capture an area, a window,
 **💻 Platform Integration**
 - Lives in the system tray, with optional autostart
 - Selectable accent color
-- Notifies you when a new release is available
+- Installs new releases from inside the app
 
 ## Install
 

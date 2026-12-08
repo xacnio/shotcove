@@ -491,6 +491,7 @@ fn main() {
     if application::store_screenshots::launch() {
         return;
     }
+    application::updates::remember_executable();
     // Flags are not file paths.
     let initial_image = std::env::args_os()
         .skip(1)

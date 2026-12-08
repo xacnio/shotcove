@@ -2,7 +2,7 @@
 
 use super::{widgets::*, SettingsView};
 use crate::{
-    application::{self, platform, updates, DocModal, Document, WhatsNew},
+    application::{download_progress, platform, updates, DocModal, Document, WhatsNew},
     config,
     gallery_ui::icon,
     i18n::t,
@@ -59,6 +59,21 @@ const CREDITS: [(&str, &str, &str); 10] = [
         "https://github.com/open-source-cooperative/keyring-rs",
     ),
 ];
+
+/// One line per change, for the small box in the updates card.
+fn summary(body: &str) -> String {
+    let changelog = updates::extract_changelog(body);
+    match updates::notes(&changelog) {
+        Some(notes) => notes
+            .new
+            .iter()
+            .chain(&notes.fixes)
+            .map(|item| format!("• {item}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        None => changelog,
+    }
+}
 
 fn platform_name() -> &'static str {
     if cfg!(windows) {
@@ -221,19 +236,27 @@ impl SettingsView {
                         .id("update-notes")
                         .max_h(px(96.))
                         .overflow_y_scroll()
-                        .child(updates::extract_changelog(&update.body)),
+                        .child(summary(&update.body)),
                 )
-                .child(
-                    div().flex().justify_end().child(
-                        button(
-                            "download-update",
-                            application::local("Open download page", "İndirme sayfasını aç"),
-                            Tone::Primary,
-                            true,
-                        )
-                        .on_click(|_, _, cx| cx.open_url(updates::DOWNLOAD_PAGE)),
-                    ),
-                ),
+                .map(|status| match updates::progress() {
+                    updates::Progress::Downloading(percent) => {
+                        status.child(download_progress(percent))
+                    }
+                    state => status
+                        .children(match state {
+                            updates::Progress::Failed(error) => Some(
+                                xs(RED_400)
+                                    .child(format!("{}: {error}", t("settings.about.updateError"))),
+                            ),
+                            _ => None,
+                        })
+                        .child(
+                            div().flex().justify_end().child(
+                                button("apply-update", update.action(), Tone::Primary, true)
+                                    .on_click(move |_, _, cx| update.apply(cx)),
+                            ),
+                        ),
+                }),
         };
         card(
             Some(t("settings.about.updates")),

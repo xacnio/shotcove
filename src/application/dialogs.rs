@@ -153,6 +153,95 @@ fn markdown(
     )
 }
 
+/// What the translate link works on.
+fn translatable(changelog: &str) -> String {
+    match updates::notes(changelog) {
+        Some(notes) => notes
+            .new
+            .iter()
+            .chain(&notes.fixes)
+            .map(|item| format!("- {item}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        None => changelog.to_owned(),
+    }
+}
+
+fn note_group(label: SharedString, color: u32, items: &[String]) -> Option<Div> {
+    let rows = items.iter().map(|item| {
+        div()
+            .flex()
+            .gap_2()
+            .child(sm(STONE_500).flex_shrink_0().child("•"))
+            .child(sm(STONE_300).flex_1().min_w_0().child(item.clone()))
+    });
+    (!items.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .px(px(14.))
+            .py(px(11.))
+            .rounded(px(14.))
+            .bg(rgba(0xffffff0b))
+            .child(
+                div().flex().mb(px(2.)).child(
+                    text(11., 16., color)
+                        .px(px(9.))
+                        .py(px(1.))
+                        .rounded_full()
+                        .bg(alpha(color, 16))
+                        .font_weight(FontWeight::BOLD)
+                        .child(label),
+                ),
+            )
+            .children(rows)
+    })
+}
+
+/// Grouped notes, or the text as written.
+fn release_notes(
+    id: impl Into<ElementId>,
+    changelog: &str,
+    translation: &Translation,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let Some(mut notes) = updates::notes(changelog) else {
+        let content = translation
+            .shown
+            .clone()
+            .unwrap_or_else(|| changelog.to_owned().into());
+        return markdown(id, content, window, cx);
+    };
+    if let Some(translated) = &translation.shown {
+        let mut lines = translated
+            .lines()
+            .map(|line| line.trim_start_matches("- ").to_owned());
+        for item in notes.new.iter_mut().chain(&mut notes.fixes) {
+            if let Some(line) = lines.next() {
+                *item = line;
+            }
+        }
+    }
+    let groups = div().flex().flex_col().gap_2();
+    if notes == updates::Notes::default() {
+        return groups
+            .child(sm(STONE_400).child(local("Minor improvements", "Küçük iyileştirmeler")));
+    }
+    groups
+        .children(note_group(
+            local("New", "Yeni"),
+            accent().bright,
+            &notes.new,
+        ))
+        .children(note_group(
+            local("Fixes", "Düzeltmeler"),
+            EMERALD_400,
+            &notes.fixes,
+        ))
+}
+
 fn scroll_body(id: &'static str) -> Stateful<Div> {
     div()
         .id(id)
@@ -401,17 +490,15 @@ impl WhatsNew {
             .unwrap_or_else(|| release.version.clone());
         let body = updates::extract_changelog(&release.body);
         let translation = self.translations.entry(index).or_default();
-        let content: SharedString = translation
-            .shown
-            .clone()
-            .unwrap_or_else(|| body.clone().into());
+        let content =
+            open.then(|| release_notes(("release-text", index), &body, translation, window, cx));
         let note = machine_note(translation);
         let translate = translate_link(translation, ("release-translate", index)).map(|link| {
             link.mb_2().on_click(cx.listener(move |this, _, _, cx| {
                 toggle_translation(
                     this,
                     move |this| this.translations.entry(index).or_default(),
-                    body.clone(),
+                    translatable(&body),
                     cx,
                 )
             }))
@@ -441,13 +528,13 @@ impl WhatsNew {
                         cx.notify();
                     })),
             )
-            .when(open, |entry| {
+            .when_some(content, |entry, content| {
                 entry.child(
                     div()
                         .mt_2()
                         .children(translate)
                         .children(note)
-                        .child(markdown(("release-text", index), content, window, cx)),
+                        .child(content),
                 )
             })
     }
@@ -504,6 +591,29 @@ impl Render for WhatsNew {
     }
 }
 
+/// Percentage and bar of a running installation.
+pub fn download_progress(percent: u8) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(xs(STONE_400).child(format!("{} {percent}%", t("settings.about.downloading"))))
+        .child(
+            div()
+                .h(px(6.))
+                .w_full()
+                .rounded_full()
+                .bg(rgb(STONE_800))
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(f32::from(percent) / 100.))
+                        .rounded_full()
+                        .bg(rgb(accent().base)),
+                ),
+        )
+}
+
 pub struct UpdateModal {
     pub update: updates::Update,
     translation: Translation,
@@ -520,77 +630,153 @@ impl UpdateModal {
     }
 }
 
-impl Render for UpdateModal {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = updates::extract_changelog(&self.update.body);
-        let content: SharedString = self
-            .translation
-            .shown
-            .clone()
-            .unwrap_or_else(|| body.clone().into());
-        let translate = translate_link(&self.translation, "update-translate").map(|link| {
-            link.mb_2().on_click(cx.listener(move |this, _, _, cx| {
-                toggle_translation(this, |this| &mut this.translation, body.clone(), cx)
-            }))
-        });
-        let available =
-            t("settings.about.versionAvailable").replace("{version}", &self.update.version);
-        let card = dialog_card(480.)
+impl UpdateModal {
+    fn header(&self) -> Div {
+        let version = &self.update.version;
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(6.))
+            .px_6()
+            .pt_6()
+            .pb_2()
+            .child(logo(48.))
             .child(
-                div()
-                    .px_6()
-                    .pt_6()
-                    .pb_3()
-                    .child(
-                        text(18., 28., STONE_100)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t("updateModal.title")),
-                    )
-                    .child(sm(AMBER_400).mt_1().child(available)),
+                text(18., 26., STONE_100)
+                    .font_weight(FontWeight::BOLD)
+                    .child(if i18n::language() == "tr" {
+                        format!("Shotcove {version} hazır")
+                    } else {
+                        format!("Shotcove {version} is ready")
+                    }),
             )
             .child(
-                scroll_body("update-body")
-                    .children(translate)
-                    .children(machine_note(&self.translation))
-                    .child(markdown("update-text", content, window, cx)),
+                xs(STONE_500)
+                    .flex()
+                    .gap_2()
+                    .px(px(12.))
+                    .py(px(2.))
+                    .rounded_full()
+                    .bg(rgba(0xffffff12))
+                    .child(updates::VERSION)
+                    .child("→")
+                    .child(
+                        div()
+                            .text_color(rgb(accent().bright))
+                            .font_weight(FontWeight::BOLD)
+                            .child(version.clone()),
+                    ),
+            )
+    }
+
+    /// The button turns into the progress bar while installing.
+    fn footer(&self, body: String, cx: &mut Context<Self>) -> Div {
+        let footer = div().flex().flex_col().gap(px(10.)).px_6().pt_2().pb_4();
+        let state = updates::progress();
+        if let updates::Progress::Downloading(percent) = state {
+            return footer.child(progress_capsule(percent)).child(
+                xs(STONE_500).flex().justify_center().child(local(
+                    "The app restarts when it is done",
+                    "Bitince uygulama yeniden açılacak",
+                )),
+            );
+        }
+        let translate = translate_link(&self.translation, "update-translate").map(|link| {
+            link.on_click(cx.listener(move |this, _, _, cx| {
+                toggle_translation(this, |this| &mut this.translation, translatable(&body), cx)
+            }))
+        });
+        footer
+            .children(match state {
+                updates::Progress::Failed(error) => {
+                    Some(xs(RED_400).child(format!("{}: {error}", t("settings.about.updateError"))))
+                }
+                _ => None,
+            })
+            .child(
+                button("update-apply", self.update.action(), Tone::Primary, true)
+                    .w_full()
+                    .h(px(40.))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.update.apply(cx);
+                        // An installation reports its progress here.
+                        if !this.update.installs_itself() {
+                            cx.emit(DismissEvent);
+                        }
+                    })),
             )
             .child(
                 div()
                     .flex()
-                    .gap_2()
-                    .px_6()
-                    .py_4()
-                    .border_t_1()
-                    .border_color(alpha(STONE_800, 60))
+                    .px_1()
+                    .map(|row| {
+                        if translate.is_some() {
+                            row.justify_between()
+                        } else {
+                            row.justify_center()
+                        }
+                    })
                     .child(
-                        outline_button("update-later")
-                            .flex_1()
-                            .text_size(px(14.))
+                        link("update-later", STONE_500, STONE_200)
+                            .text_size(px(12.))
                             .child(t("updateModal.later"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                     )
-                    .child(
-                        sm(STONE_950)
-                            .id("update-open")
-                            .flex_1()
-                            .flex()
-                            .justify_center()
-                            .rounded_lg()
-                            .px(px(14.))
-                            .py_2()
-                            .font_weight(FontWeight::MEDIUM)
-                            .bg(rgb(accent().base))
-                            .hover(|style| style.bg(rgb(AMBER_400)))
-                            .cursor_pointer()
-                            .child(local("Open download page", "İndirme sayfasını aç"))
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.open_url(updates::DOWNLOAD_PAGE);
-                                cx.emit(DismissEvent);
-                            })),
-                    ),
-            );
-        dialog("update-modal", 85, card, None)
+                    .children(translate),
+            )
     }
+}
+
+impl Render for UpdateModal {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = updates::extract_changelog(&self.update.body);
+        let notes = release_notes("update-text", &body, &self.translation, window, cx);
+        let card = dialog_card(420.)
+            .rounded(px(22.))
+            .bg(linear_gradient(
+                170.,
+                linear_color_stop(rgb(0x2e2e3a), 0.),
+                linear_color_stop(rgb(0x1c1c24), 1.),
+            ))
+            .child(self.header())
+            .child(
+                scroll_body("update-body")
+                    .children(machine_note(&self.translation))
+                    .child(notes),
+            )
+            .child(self.footer(body, cx));
+        dialog("update-modal", 72, card, None)
+    }
+}
+
+fn progress_capsule(percent: u8) -> Div {
+    div()
+        .relative()
+        .h(px(40.))
+        .w_full()
+        .rounded_full()
+        .bg(rgba(0xffffff14))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(relative(f32::from(percent) / 100.))
+                .rounded_full()
+                .bg(rgb(accent().base)),
+        )
+        .child(
+            sm(STONE_100)
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .font_weight(FontWeight::BOLD)
+                .child(format!("{} {percent}%", t("settings.about.downloading"))),
+        )
 }
 
 // macOS Screen Recording permission

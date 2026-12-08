@@ -8,7 +8,7 @@ pub mod platform;
 pub mod store_screenshots;
 pub mod updates;
 
-pub use dialogs::{DocModal, Document, WhatsNew};
+pub use dialogs::{download_progress, DocModal, Document, WhatsNew};
 
 use crate::{cloud, config, current_config, engine, i18n, settings_path, Gallery};
 use gpui::*;
@@ -360,8 +360,9 @@ pub fn startup(gallery_visible: bool, cx: &mut App) {
                 .background_executor()
                 .spawn(async { updates::check() })
                 .await;
-            // No window to report in.
             if let Ok(Some(update)) = found {
+                let _ = cx.update(|cx| overlays(cx, |overlays, cx| overlays.update_found(cx)));
+                // No window to report in.
                 if !gallery_visible {
                     crate::pipeline::notify(&format!(
                         "{}: v{}. {}",
@@ -374,7 +375,6 @@ pub fn startup(gallery_visible: bool, cx: &mut App) {
                     ));
                 }
             }
-            let _ = cx;
         })
         .detach();
     }

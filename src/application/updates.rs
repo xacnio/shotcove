@@ -1,8 +1,13 @@
-//! Update check, release history and translation of release notes. Updates are not installed;
-//! the download page is opened instead.
+//! Update check and installation, release history and translation of release notes.
 
-use crate::engine;
+mod install;
+
+pub use install::remember_executable;
+
+use super::{local, platform};
+use crate::{engine, i18n::t};
 use anyhow::{Context as _, Result};
+use gpui::{App, SharedString};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -19,6 +24,76 @@ pub const DOWNLOAD_PAGE: &str = "https://github.com/xacnio/shotcove/releases/lat
 pub struct Update {
     pub version: String,
     pub body: String,
+    /// `None` when this copy cannot replace itself.
+    package: Option<install::Package>,
+}
+
+/// State of the one running installation.
+#[derive(Clone)]
+pub enum Progress {
+    Idle,
+    Downloading(u8),
+    Failed(SharedString),
+}
+
+static PROGRESS: Mutex<Progress> = Mutex::new(Progress::Idle);
+
+pub fn progress() -> Progress {
+    PROGRESS.lock().unwrap().clone()
+}
+
+fn set_progress(progress: Progress, cx: &mut App) {
+    *PROGRESS.lock().unwrap() = progress;
+    cx.refresh_windows();
+}
+
+impl Update {
+    /// Label of the button that calls [`Update::apply`].
+    pub fn action(&self) -> SharedString {
+        if self.package.is_some() {
+            t("settings.about.downloadUpdate")
+        } else {
+            local("Open download page", "İndirme sayfasını aç")
+        }
+    }
+
+    pub fn installs_itself(&self) -> bool {
+        self.package.is_some()
+    }
+
+    /// Installs the update, or opens the download page.
+    pub fn apply(&self, cx: &mut App) {
+        let Some(package) = self.package.clone() else {
+            cx.open_url(DOWNLOAD_PAGE);
+            return;
+        };
+        if matches!(progress(), Progress::Downloading(_)) {
+            return;
+        }
+        set_progress(Progress::Downloading(0), cx);
+        let (sender, percents) = async_channel::unbounded();
+        let task = cx.background_executor().spawn(async move {
+            let data = engine::runtime().block_on(install::download(&package, sender))?;
+            install::install(&package, &data)
+        });
+        cx.spawn(async move |cx| {
+            while let Ok(percent) = percents.recv().await {
+                let _ = cx.update(|cx| set_progress(Progress::Downloading(percent), cx));
+            }
+            let result = task.await.and_then(|after| match after {
+                install::After::Quit => Ok(()),
+                install::After::Restart => install::relaunch(),
+            });
+            let _ = cx.update(|cx| match result {
+                Ok(()) => cx.quit(),
+                Err(error) => {
+                    log::warn!("update failed: {error:#}");
+                    set_progress(Progress::Failed(format!("{error:#}").into()), cx);
+                }
+            });
+        })
+        .detach();
+    }
 }
 
 #[derive(Clone)]
@@ -64,6 +139,40 @@ pub fn extract_changelog(body: &str) -> String {
     section.unwrap_or_else(|| body.trim().to_owned())
 }
 
+/// Release notes grouped for people, without commit prefixes and hashes.
+#[derive(Default, PartialEq, Debug)]
+pub struct Notes {
+    pub new: Vec<String>,
+    pub fixes: Vec<String>,
+}
+
+/// `None` when the text is not a list of conventional commits.
+pub fn notes(changelog: &str) -> Option<Notes> {
+    let commit = regex::Regex::new(
+        r"^[-*] (\w+)(?:\(([^)]*)\))?!?: (.+?)(?: \(\[[0-9a-f]+\]\([^)]*\)\))?\s*$",
+    )
+    .expect("commit line pattern");
+    let mut notes = Notes::default();
+    let mut commits = false;
+    for found in changelog.lines().filter_map(|line| commit.captures(line)) {
+        commits = true;
+        let scope = found.get(2).map_or("", |scope| scope.as_str());
+        let list = match &found[1] {
+            _ if matches!(scope, "ci" | "build") => continue,
+            "feat" => &mut notes.new,
+            "fix" | "perf" => &mut notes.fixes,
+            _ => continue,
+        };
+        let mut summary = found[3].chars();
+        list.extend(
+            summary
+                .next()
+                .map(|first| first.to_uppercase().chain(summary).collect::<String>()),
+        );
+    }
+    commits.then_some(notes)
+}
+
 /// The manifest's release, if newer than `current`.
 fn from_manifest(manifest: &Value, current: &str) -> Result<Option<Update>> {
     let version = manifest["version"]
@@ -73,6 +182,7 @@ fn from_manifest(manifest: &Value, current: &str) -> Result<Option<Update>> {
     Ok(compare_versions(version, current).is_gt().then(|| Update {
         version: version.to_owned(),
         body: manifest["notes"].as_str().unwrap_or_default().to_owned(),
+        package: install::package(manifest),
     }))
 }
 
@@ -107,8 +217,11 @@ async fn json(url: &str) -> Result<Value> {
         .await?)
 }
 
-/// Blocking.
+/// Blocking. The Microsoft Store updates its own copies.
 pub fn check() -> Result<Option<Update>, String> {
+    if platform::is_packaged() {
+        return Ok(None);
+    }
     let found = engine::runtime()
         .block_on(async { from_manifest(&json(MANIFEST).await?, VERSION) })
         .map_err(|error| format!("{error:#}"))?;
@@ -231,6 +344,17 @@ mod tests {
     use std::cmp::Ordering;
 
     #[test]
+    fn notes_are_grouped_by_commit_type() {
+        let changelog = "- feat(ui): new look ([1a2b3c4](https://example.invalid/1))\n\
+            - fix: a crash\n- fix(ci): runner\n- docs: readme";
+        let grouped = notes(changelog).unwrap();
+        assert_eq!(grouped.new, ["New look"]);
+        assert_eq!(grouped.fixes, ["A crash"]);
+        assert_eq!(notes("- chore: bump"), Some(Notes::default()));
+        assert_eq!(notes("Hand written notes"), None);
+    }
+
+    #[test]
     fn versions_compare_by_number() {
         assert_eq!(compare_versions("1.0.10", "1.0.2"), Ordering::Greater);
         assert_eq!(compare_versions("v1.0.7", "1.0.7"), Ordering::Equal);
@@ -244,7 +368,8 @@ mod tests {
             from_manifest(&manifest, "1.0.7").unwrap(),
             Some(Update {
                 version: "1.2.0".into(),
-                body: "Better".into()
+                body: "Better".into(),
+                package: None
             })
         );
         assert_eq!(from_manifest(&manifest, "1.2.0").unwrap(), None);
