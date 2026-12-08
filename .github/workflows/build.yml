@@ -71,15 +71,19 @@ jobs:
           echo -n "$APPLE_CERTIFICATE" | base64 --decode -o "$CERT_PATH"
           security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          openssl pkcs12 -in "$CERT_PATH" -clcerts -nokeys -passin pass:"$APPLE_CERTIFICATE_PASSWORD" -out "$RUNNER_TEMP/cert.pem"
-      - name: Trust certificate
+      # macOS 15 no longer lets a runner mark the certificate as trusted. codesign does not
+      # need that when given the identity's hash, and the signature stays the same.
+      - name: Find the signing identity
         if: matrix.os == 'macos'
         timeout-minutes: 1
         run: |
-          # Lets add-trusted-cert run without an authorization dialog.
-          sudo security authorizationdb write com.apple.trust-settings.admin allow
-          sudo security add-trusted-cert -d -r trustRoot "$RUNNER_TEMP/cert.pem"
-          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+          IDENTITY=$(security find-identity -p codesigning "$KEYCHAIN_PATH" | awk '/"Shotcove Self Signed"/ {print $2; exit}')
+          test -n "$IDENTITY"
+          # Fails here, not after the long compile, if signing does not work.
+          cp /bin/echo "$RUNNER_TEMP/sign-test"
+          codesign --force --sign "$IDENTITY" "$RUNNER_TEMP/sign-test"
+          codesign --verify --verbose "$RUNNER_TEMP/sign-test"
+          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
       - name: Install Linux dependencies
         if: matrix.os == 'ubuntu'
         run: |
@@ -119,7 +123,6 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ matrix.os == 'macos' && 'Shotcove Self Signed' || '' }}
         run: ${{ matrix.os == 'windows' && 'python' || 'python3' }} packaging/package.py --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
       - uses: actions/upload-artifact@v4
         with:
