@@ -76,6 +76,7 @@ opt-level = 3
 
 [patch.crates-io]
 xattr = { path = "vendor/xattr" }
+gpui = { path = "vendor/gpui" }
 
 [profile.release]
 opt-level = 3
