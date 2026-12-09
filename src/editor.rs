@@ -151,8 +151,10 @@ fn open(
             titlebar: Some(TitlebarOptions {
                 title: Some(format!("Shotcove — {}", t("editor.title")).into()),
                 appears_transparent: cfg!(any(windows, target_os = "macos")),
-                ..Default::default()
+                traffic_light_position: crate::ui::traffic_lights(),
             }),
+            window_decorations: crate::ui::decorations(),
+            app_id: crate::ui::app_id(),
             ..Default::default()
         },
         |window, cx| {
@@ -503,14 +505,12 @@ impl Render for Editor {
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 this.press_outside(event.position, cx)
             }))
-            .when(cfg!(any(windows, target_os = "macos")), |el| {
-                el.child(titlebar(
-                    format!("Shotcove · {}", t("editor.title")).into(),
-                    false,
-                    true,
-                ))
-            })
-            .when(!cfg!(any(windows, target_os = "macos")), |el| {
+            .child(titlebar(
+                format!("Shotcove · {}", t("editor.title")).into(),
+                false,
+                true,
+            ))
+            .when(!crate::ui::custom_titlebar(window), |el| {
                 el.pt(scaled(12.))
             })
             .child(stage)

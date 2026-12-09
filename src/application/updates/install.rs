@@ -288,6 +288,7 @@ pub fn relaunch() -> Result<()> {
                 .context("unknown executable")?,
         ),
     };
+    command.env(crate::application::platform::RELAUNCH, "1");
     command.spawn()?;
     Ok(())
 }

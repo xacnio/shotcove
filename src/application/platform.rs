@@ -65,8 +65,32 @@ fn claim(name: &str, port: u16, argument: Option<&Path>) -> Instance {
     Instance::First(listen(port))
 }
 
-/// Only Windows guards against a second instance.
-#[cfg(not(windows))]
+/// Set for the copy that replaces this one, which must wait for it to leave.
+pub const RELAUNCH: &str = "SHOTCOVE_RELAUNCH";
+
+/// Holding the port is the claim.
+#[cfg(target_os = "linux")]
+fn claim(_name: &str, port: u16, argument: Option<&Path>) -> Instance {
+    let attempts = if std::env::var_os(RELAUNCH).is_some() {
+        std::env::remove_var(RELAUNCH);
+        50
+    } else {
+        1
+    };
+    for attempt in 1..=attempts {
+        if let Some(launches) = listen(port) {
+            return Instance::First(Some(launches));
+        }
+        if attempt < attempts {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    signal(port, argument);
+    Instance::Second
+}
+
+/// macOS keeps one copy of an app by itself.
+#[cfg(target_os = "macos")]
 fn claim(_name: &str, _port: u16, _argument: Option<&Path>) -> Instance {
     Instance::First(None)
 }

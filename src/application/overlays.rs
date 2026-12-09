@@ -186,9 +186,9 @@ impl Overlays {
 }
 
 impl Render for Overlays {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Keeps the title bar usable.
-        let top = if cfg!(any(windows, target_os = "macos")) {
+        let top = if crate::ui::custom_titlebar(window) {
             48.
         } else {
             0.

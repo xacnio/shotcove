@@ -113,6 +113,7 @@ fn open_screen(
         // GPUI insets frameless windows; `ui::cover` removes the frame.
         titlebar: Some(TitlebarOptions::default()),
         kind: WindowKind::PopUp,
+        app_id: crate::ui::app_id(),
         is_resizable: false,
         is_movable: false,
         window_background: WindowBackgroundAppearance::Transparent,

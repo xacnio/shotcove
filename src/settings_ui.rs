@@ -630,9 +630,7 @@ impl Render for SettingsView {
             .line_height(relative(1.5))
             .bg(glass::backdrop())
             .text_color(rgb(STONE_100))
-            .when(cfg!(any(windows, target_os = "macos")), |root| {
-                root.child(titlebar("Shotcove".into(), true, true))
-            })
+            .child(titlebar("Shotcove".into(), true, true))
             .child(
                 div()
                     .flex_1()

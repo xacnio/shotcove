@@ -98,7 +98,34 @@ impl RenderOnce for MaximizeGlyph {
 
 pub const WINDOW_GLYPH: f32 = 18.;
 
-pub fn titlebar(label: SharedString, main: bool, resizable: bool) -> impl IntoElement {
+pub fn titlebar(label: SharedString, main: bool, resizable: bool) -> TitleBar {
+    TitleBar {
+        label,
+        main,
+        resizable,
+    }
+}
+
+/// Nothing where the system already draws a title bar.
+#[derive(IntoElement)]
+pub struct TitleBar {
+    label: SharedString,
+    main: bool,
+    resizable: bool,
+}
+
+impl RenderOnce for TitleBar {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        if !crate::ui::custom_titlebar(window) {
+            return div();
+        }
+        draw_titlebar(self.label, self.main, self.resizable)
+    }
+}
+
+fn draw_titlebar(label: SharedString, main: bool, resizable: bool) -> Div {
+    // macOS keeps its own buttons in the top left corner.
+    let traffic_lights = cfg!(target_os = "macos");
     static LOGO: OnceLock<Arc<RenderImage>> = OnceLock::new();
     let logo = LOGO.get_or_init(|| {
         let pixels = image::load_from_memory(include_bytes!("../assets/logo.png"))
@@ -129,7 +156,11 @@ pub fn titlebar(label: SharedString, main: bool, resizable: bool) -> impl IntoEl
                 .flex()
                 .items_center()
                 .gap_2()
-                .pl(px(14.))
+                .pl(if traffic_lights {
+                    gpui::px(80.)
+                } else {
+                    px(14.)
+                })
                 .child(img(logo.clone()).size(px(16.)))
                 .child(
                     div()
@@ -155,7 +186,7 @@ pub fn titlebar(label: SharedString, main: bool, resizable: bool) -> impl IntoEl
                     }
                 }),
         )
-        .when(resizable, |bar| {
+        .when(resizable && !traffic_lights, |bar| {
             bar.child(
                 control("minimize", 0xffffff1a)
                     .child(icon("WindowMinimize", MUTED, WINDOW_GLYPH))
@@ -167,18 +198,20 @@ pub fn titlebar(label: SharedString, main: bool, resizable: bool) -> impl IntoEl
                     .on_click(|_, window, _| toggle_maximize(window)),
             )
         })
-        .child(
-            control("close", 0xc42b1cff)
-                .child(icon("WindowClose", MUTED, WINDOW_GLYPH))
-                .on_click(move |_, window, cx| {
-                    // The main window stays in the tray.
-                    if main && cfg!(any(windows, target_os = "macos")) {
-                        crate::ui::hide(window, cx);
-                    } else {
-                        window.remove_window();
-                    }
-                }),
-        )
+        .when(!traffic_lights, |bar| {
+            bar.child(
+                control("close", 0xc42b1cff)
+                    .child(icon("WindowClose", MUTED, WINDOW_GLYPH))
+                    .on_click(move |_, window, cx| {
+                        // The main window stays in the tray.
+                        if main && crate::desktop::has_tray() {
+                            crate::ui::hide(window, cx);
+                        } else {
+                            window.remove_window();
+                        }
+                    }),
+            )
+        })
 }
 
 fn toggle_maximize(window: &mut Window) {
@@ -1006,9 +1039,7 @@ impl Gallery {
             .line_height(relative(1.5))
             .bg(glass::backdrop())
             .text_color(rgb(0xe3e3e3))
-            .when(cfg!(any(windows, target_os = "macos")), |el| {
-                el.child(titlebar("Shotcove".into(), true, true))
-            })
+            .child(titlebar("Shotcove".into(), true, true))
             .child(
                 div()
                     .flex_1()

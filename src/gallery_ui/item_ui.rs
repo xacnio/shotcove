@@ -1245,9 +1245,7 @@ impl Gallery {
             .line_height(relative(1.5))
             .bg(super::glass::backdrop())
             .text_color(rgb(0xe3e3e3))
-            .when(cfg!(any(windows, target_os = "macos")), |el| {
-                el.child(titlebar("Shotcove".into(), true, true))
-            })
+            .child(titlebar("Shotcove".into(), true, true))
             .when(!cfg!(any(windows, target_os = "macos")), |el| el.pt_3())
             .child(
                 div()

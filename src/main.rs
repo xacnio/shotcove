@@ -20,6 +20,8 @@ mod thumbnail;
 mod tray_menu;
 mod ui;
 mod window_state;
+#[cfg(target_os = "linux")]
+mod x11;
 
 #[cfg(target_os = "macos")]
 use backend::capture_macos;
@@ -509,6 +511,12 @@ fn main() {
         }
     };
     application::migrate_settings();
+    // Wayland cannot hide or place windows, which the tray and the capture screens
+    // need, so run through XWayland.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty()) {
+        std::env::remove_var("WAYLAND_DISPLAY");
+    }
     Application::new()
         .with_assets(gallery_ui::Assets)
         .run(move |cx: &mut App| {
@@ -531,9 +539,20 @@ fn main() {
             let saved_accent = read_settings()
                 .and_then(|settings| Some(settings.get("accent")?.as_str()?.to_owned()));
             ui::set_accent(saved_accent.as_deref().unwrap_or_default(), cx);
-            if let Err(error) = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(
+            // Linux's text stack ignores the weights of a variable font.
+            #[cfg(target_os = "linux")]
+            let fonts: Vec<std::borrow::Cow<'static, [u8]>> = vec![
+                include_bytes!("../assets/fonts/Manrope-Regular.ttf").as_slice().into(),
+                include_bytes!("../assets/fonts/Manrope-Medium.ttf").as_slice().into(),
+                include_bytes!("../assets/fonts/Manrope-SemiBold.ttf").as_slice().into(),
+                include_bytes!("../assets/fonts/Manrope-Bold.ttf").as_slice().into(),
+                include_bytes!("../assets/fonts/Manrope-ExtraBold.ttf").as_slice().into(),
+            ];
+            #[cfg(not(target_os = "linux"))]
+            let fonts = vec![std::borrow::Cow::Borrowed(
                 include_bytes!("../assets/fonts/Manrope.ttf").as_slice(),
-            )]) {
+            )];
+            if let Err(error) = cx.text_system().add_fonts(fonts) {
                 eprintln!("Cannot load Manrope: {error}");
             }
             let (area_width, area_height) = work_area(cx);
@@ -547,8 +566,11 @@ fn main() {
                 cx,
             );
             // Stay in the tray only on autostart.
-            let hidden =
-                cfg!(any(windows, target_os = "macos")) && initial_image.is_none() && autostarted;
+            let hidden = initial_image.is_none() && autostarted;
+            #[cfg(target_os = "linux")]
+            if engine::sandbox().is_none() {
+                x11::register_desktop_entry();
+            }
             let mut visible = !hidden;
             let saved = window_state::restore("main", cx);
             cx.open_window(
@@ -563,8 +585,10 @@ fn main() {
                     titlebar: Some(TitlebarOptions {
                         title: Some("Shotcove".into()),
                         appears_transparent: cfg!(any(windows, target_os = "macos")),
-                        ..Default::default()
+                        traffic_light_position: ui::traffic_lights(),
                     }),
+                    window_decorations: ui::decorations(),
+                    app_id: ui::app_id(),
                     ..Default::default()
                 },
                 |window, cx| {

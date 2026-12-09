@@ -82,6 +82,31 @@ pub fn trim_memory() {
     });
 }
 
+/// Whether the app draws the title bar itself. GNOME on Wayland and XWayland leaves
+/// that to the app.
+pub fn custom_titlebar(window: &Window) -> bool {
+    cfg!(any(windows, target_os = "macos"))
+        || matches!(window.window_decorations(), gpui::Decorations::Client { .. })
+}
+
+pub fn decorations() -> Option<gpui::WindowDecorations> {
+    cfg!(target_os = "linux").then_some(gpui::WindowDecorations::Client)
+}
+
+/// Lets the desktop match windows to the app's name and icon.
+pub fn app_id() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    return Some(crate::x11::APP_ID.to_owned());
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+/// Centres the macOS window buttons in the app's title bar.
+pub fn traffic_lights() -> Option<gpui::Point<gpui::Pixels>> {
+    cfg!(target_os = "macos")
+        .then(|| gpui::point(gpui::px(16.), (px(48.) - gpui::px(14.)) / 2.))
+}
+
 pub fn hide(window: &mut Window, cx: &mut gpui::App) {
     // Nothing needs the decoded pictures while the window is away.
     crate::thumbnail::release(window, cx);
@@ -100,6 +125,10 @@ pub fn hide(window: &mut Window, cx: &mut gpui::App) {
     #[cfg(target_os = "macos")]
     {
         cx.hide();
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    if crate::desktop::has_tray() && crate::x11::withdraw(window) {
         return;
     }
     let _ = cx;
@@ -140,6 +169,8 @@ pub fn reveal(window: &mut Window, cx: &mut gpui::App) {
             let _ = ShowWindowAsync(hwnd, command);
         }
     }
+    #[cfg(target_os = "linux")]
+    crate::x11::restore(window);
     cx.activate(true);
     window.activate_window();
 }

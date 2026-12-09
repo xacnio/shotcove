@@ -23,7 +23,8 @@ enum Command {
     /// Tray right click (Windows).
     #[cfg(windows)]
     ContextMenu(crate::ui::Anchor),
-    #[cfg(target_os = "macos")]
+    /// A native tray menu entry (macOS and Linux).
+    #[cfg(not(windows))]
     Menu(String),
 }
 
@@ -143,12 +144,11 @@ fn run(gallery: &mut Gallery, command: Command, window: &mut Window, cx: &mut Co
         }
         #[cfg(windows)]
         Command::ContextMenu(icon) => gallery.open_tray_menu(icon, window, cx),
-        #[cfg(target_os = "macos")]
+        #[cfg(not(windows))]
         Command::Menu(id) => menu_selected(gallery, &id, window, cx),
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn menu_selected(
     gallery: &mut Gallery,
     id: &str,
@@ -201,10 +201,7 @@ impl Gallery {
 }
 
 pub fn has_tray() -> bool {
-    #[cfg(any(windows, target_os = "macos"))]
-    return TRAY.with(|tray| tray.borrow().is_some());
-    #[cfg(not(any(windows, target_os = "macos")))]
-    false
+    TRAY.with(|tray| tray.borrow().is_some())
 }
 
 /// Brings the gallery to the screen, with whatever it has to show.
@@ -242,7 +239,6 @@ pub fn init(gallery: &mut Gallery, window: &mut Window, cx: &mut Context<Gallery
         }
         Err(error) => gallery.notice = Some(format!("{}: {error}", shortcuts_unavailable())),
     }
-    #[cfg(any(windows, target_os = "macos"))]
     match make_tray(sender) {
         Ok(tray) => {
             TRAY.with(|slot| *slot.borrow_mut() = Some(tray));
@@ -257,8 +253,6 @@ pub fn init(gallery: &mut Gallery, window: &mut Window, cx: &mut Context<Gallery
             gallery.error = Some(format!("{message}: {error}"));
         }
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let _ = sender;
     cx.spawn_in(window, async move |gallery, cx| {
         while let Ok(command) = receiver.recv().await {
             if gallery
@@ -369,9 +363,13 @@ fn shortcuts_unavailable() -> SharedString {
 }
 
 #[cfg(any(windows, target_os = "macos"))]
+type Tray = tray_icon::TrayIcon;
+#[cfg(not(any(windows, target_os = "macos")))]
+type Tray = ksni::blocking::Handle<linux::Item>;
+
 thread_local! {
     /// The icon lives on the UI thread.
-    static TRAY: std::cell::RefCell<Option<tray_icon::TrayIcon>> = Default::default();
+    static TRAY: std::cell::RefCell<Option<Tray>> = Default::default();
 }
 
 #[cfg(target_os = "macos")]
@@ -415,8 +413,127 @@ fn tray_menu() -> tray_icon::menu::Result<tray_icon::menu::Menu> {
 }
 
 /// Windows builds its menu on each click.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 pub fn refresh_menu() {}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn refresh_menu() {
+    if let Some(tray) = TRAY.with(|tray| tray.borrow().clone()) {
+        // The menu is read on the tray's thread, which must not stall this one.
+        std::thread::spawn(move || {
+            tray.update(|_| {});
+        });
+    }
+}
+
+/// Linux tray over the StatusNotifierItem D-Bus protocol.
+#[cfg(not(any(windows, target_os = "macos")))]
+mod linux {
+    use super::{locale, slot_label, text, Command};
+    use crate::current_config;
+    use ksni::{
+        menu::{CheckmarkItem, StandardItem},
+        MenuItem,
+    };
+
+    pub struct Item {
+        pub commands: async_channel::Sender<Command>,
+        pub icon: ksni::Icon,
+    }
+
+    impl Item {
+        fn choose(&self, id: &str) {
+            let _ = self.commands.try_send(Command::Menu(id.to_owned()));
+        }
+    }
+
+    fn entry(id: String, label: String) -> MenuItem<Item> {
+        StandardItem {
+            label,
+            activate: Box::new(move |item: &mut Item| item.choose(&id)),
+            ..Default::default()
+        }
+        .into()
+    }
+
+    impl ksni::Tray for Item {
+        fn id(&self) -> String {
+            crate::x11::APP_ID.into()
+        }
+
+        fn title(&self) -> String {
+            "Shotcove".into()
+        }
+
+        fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+            vec![self.icon.clone()]
+        }
+
+        fn activate(&mut self, _: i32, _: i32) {
+            self.choose("gallery");
+        }
+
+        fn menu(&self) -> Vec<MenuItem<Self>> {
+            let settings = current_config();
+            let locale = locale(&settings.language);
+            let item = |id: &str, key: &str| entry(id.to_owned(), text(&locale, key));
+            let mut menu: Vec<MenuItem<Self>> = settings
+                .shortcuts
+                .iter()
+                .filter(|slot| slot.show_in_menu)
+                .map(|slot| {
+                    entry(
+                        format!("slot:{}", slot.id),
+                        slot_label(slot, &settings.language),
+                    )
+                })
+                .collect();
+            if !menu.is_empty() {
+                menu.push(MenuItem::Separator);
+            }
+            menu.push(item("folder", "open_folder"));
+            menu.push(item("sync_now", "sync_now"));
+            menu.push(MenuItem::Separator);
+            menu.push(
+                CheckmarkItem {
+                    label: text(&locale, "shortcuts_enabled"),
+                    checked: settings.hotkeys_enabled,
+                    activate: Box::new(|item: &mut Self| item.choose("hotkeys_toggle")),
+                    ..Default::default()
+                }
+                .into(),
+            );
+            menu.push(MenuItem::Separator);
+            menu.push(item("gallery", "open_gallery"));
+            menu.push(MenuItem::Separator);
+            menu.push(item("settings", "settings"));
+            menu.push(item("quit", "quit"));
+            menu
+        }
+    }
+}
+
+/// Fails when the desktop has no tray to show the icon in.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn make_tray(commands: async_channel::Sender<Command>) -> Result<Tray, String> {
+    use ksni::blocking::TrayMethods;
+    let pixels = image::load_from_memory(include_bytes!("../assets/app/32x32.png"))
+        .map_err(|error| error.to_string())?
+        .into_rgba8();
+    let (width, height) = pixels.dimensions();
+    let icon = ksni::Icon {
+        width: width as i32,
+        height: height as i32,
+        // ARGB32 in network byte order.
+        data: pixels
+            .pixels()
+            .flat_map(|pixel| [pixel[3], pixel[0], pixel[1], pixel[2]])
+            .collect(),
+    };
+    linux::Item { commands, icon }
+        .spawn()
+        .map_err(|error| error.to_string())
+}
 
 #[cfg(target_os = "macos")]
 pub fn refresh_menu() {

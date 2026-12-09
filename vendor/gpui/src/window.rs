@@ -1202,7 +1202,10 @@ impl Window {
             platform_window.set_app_id(&app_id);
         }
 
-        platform_window.map_window().unwrap();
+        // Shotcove: X11 maps here, so a window that starts hidden must be left unmapped.
+        if show || !cfg!(target_os = "linux") {
+            platform_window.map_window().unwrap();
+        }
 
         Ok(Window {
             handle,

@@ -121,6 +121,7 @@ impl Gallery {
                 // `ui::cover` removes the frame.
                 titlebar: Some(TitlebarOptions::default()),
                 kind: WindowKind::PopUp,
+                app_id: crate::ui::app_id(),
                 is_movable: false,
                 is_resizable: false,
                 is_minimizable: false,
