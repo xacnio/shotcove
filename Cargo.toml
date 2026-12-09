@@ -1,0 +1,92 @@
+[package]
+name = "shotcove"
+version = "2.0.0"
+description = "Screenshot tool with Google Drive sync"
+authors = ["Alperen Cetin <me@xacnio.dev>"]
+license = "MIT"
+repository = "https://github.com/xacnio/shotcove"
+homepage = "https://github.com/xacnio/shotcove"
+edition = "2021"
+publish = false
+
+[features]
+default = ["screencapturekit-capture"]
+screencapturekit-capture = ["dep:screencapturekit"]
+
+[dependencies]
+gpui = "=0.2.2"
+gpui-component = "=0.5.1"
+include_dir = "0.7"
+serde_json = "1"
+dirs = "6"
+xcap = "0.4"
+chrono = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "avif"] }
+arboard = "3"
+tiny-skia = "0.11"
+fontdb = "0.23"
+rustybuzz = "0.20"
+async-channel = "2"
+global-hotkey = "=0.8.0"
+tempfile = "3"
+trash = "5.2"
+anyhow = "1"
+base64 = "0.22"
+bytes = "1"
+futures = "0.3"
+http-body = "1"
+http-body-util = "0.1"
+log = "0.4"
+minisign-verify = "0.2"
+notify = "7"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["cookies", "json", "multipart", "rustls-tls", "stream"] }
+regex = "1"
+raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "fs", "io-util"] }
+url = "2"
+zeroize = { version = "1", features = ["derive"] }
+unicode-normalization = "0.1"
+notify-rust = "4"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Graphics_Imaging", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_Storage_FileSystem", "Win32_UI_HiDpi", "Win32_System_Com", "Win32_UI_Shell", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Memory", "Win32_UI_WindowsAndMessaging", "Win32_Security", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell_PropertiesSystem", "Win32_Storage_EnhancedStorage", "Win32_System_Variant"] }
+
+[target.'cfg(not(windows))'.dependencies]
+keyring = "4"
+mouse_position = "0.1.4"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Tray over D-Bus, and the X11 calls GPUI lacks.
+ksni = { version = "0.3", features = ["blocking"] }
+x11rb = "0.13"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+screencapturekit = { version = "=7.0.1", features = ["macos_14_0"], optional = true }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = "=0.23.1"
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
+# GPUI is unusably slow without optimizations, also while developing.
+[profile.dev]
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }
+gpui = { path = "vendor/gpui" }
+
+[profile.release]
+opt-level = 3
+panic = "abort"
+strip = true
+
+[dev-dependencies]
+gpui = { version = "=0.2.2", features = ["test-support"] }

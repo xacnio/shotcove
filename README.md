@@ -1,10 +1,10 @@
 <div align="center">
-  <img src="src-tauri/icons/128x128.png" alt="Shotcove" width="100" height="100">
+  <img src="assets/app/128x128.png" alt="Shotcove" width="100" height="100">
   <h1>Shotcove</h1>
-  <p>Screenshot tool with a built-in editor and automatic Google Drive sync, built with Tauri 2 + React</p>
+  <p>Screenshot tool with a built-in editor and automatic Google Drive sync, built with Rust + GPUI</p>
 
   [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-  [![Version](https://img.shields.io/badge/version-1.0.7-blue)](https://github.com/xacnio/shotcove/releases)
+  [![Version](https://img.shields.io/badge/version-2.0.0-blue)](https://github.com/xacnio/shotcove/releases)
   [![Website](https://img.shields.io/badge/website-shotcove-orange)](https://xacnio.github.io/shotcove/)
 
   <a href="https://apps.microsoft.com/detail/9P3T7Q4B3PXZ?launch=true&mode=full" target="_blank">
@@ -46,7 +46,7 @@ Shotcove lives in your system tray. Hit a shortcut to capture an area, a window,
 
 **🖌️ Editor**
 - Arrow, text (custom Google Fonts), 8 shape types, freehand pen, blur/pixelate, and crop (by window or by monitor)
-- Gradient backgrounds, color palette, adjustable stroke width, layering (bring forward / send back)
+- Gradient backgrounds with padding and rounded corners, color palette, adjustable stroke width, layering (bring forward / send back)
 - Full undo/redo and zoom
 - One-click Copy, Save, Copy & Save, Drive upload, or Direct Link from the toolbar
 
@@ -56,12 +56,13 @@ Shotcove lives in your system tray. Hit a shortcut to capture an area, a window,
 - No backend — Shotcove talks to Drive directly from your machine. OAuth tokens are stored in your OS credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service) and never sent anywhere else
 
 **🔗 Direct Link Sharing**
-- Skip Drive entirely: upload to ImgBB, Catbox, or any custom HTTP endpoint you configure
+- Skip Drive entirely: upload to ImgBB, Freeimage.host, Catbox, prnt.sc, or any custom HTTP endpoint you configure
 - Multiple providers tried in priority order; unsupported formats are automatically converted to PNG
 
 **🖼️ Gallery**
 - Unified view of local and Drive-synced screenshots
 - Filter by date, source app, source, or tag; sort and group
+- Favorites, and a full-size preview
 - Free up local disk space without losing the cloud copy
 - Tagging system, multiple grid/list view modes
 
@@ -70,7 +71,8 @@ Shotcove lives in your system tray. Hit a shortcut to capture an area, a window,
 
 **💻 Platform Integration**
 - Lives in the system tray, with optional autostart
-- Built-in auto-updater
+- Selectable accent color
+- Installs new releases from inside the app
 
 ## Install
 
@@ -100,15 +102,29 @@ Or get it from the Microsoft Store:
 
 ## Build from source
 
+The app is native Rust with [GPUI](https://www.gpui.rs). It needs [Rust](https://rustup.rs/) and [sccache](https://github.com/mozilla/sccache) (`cargo install sccache`); on Windows also the MSVC build tools. On Linux, install the packages listed in [the Build workflow](.github/workflows/build.yml).
+
 ```bash
 git clone https://github.com/xacnio/shotcove
 cd shotcove
-npm install
-npm run tauri dev    # development
-npm run tauri build  # installer package (NSIS/MSI)
+cargo run --locked
 ```
 
-Requires [Rust](https://rustup.rs/), [Node.js](https://nodejs.org/), and platform-specific deps for Tauri — see [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+To embed a Google OAuth client, copy `.env.example` to `.env` and fill it in before building.
+
+Installers for every platform are built by [the Build workflow](.github/workflows/build.yml). The version number comes from `Cargo.toml`.
+
+### Project layout
+
+| Path | Contents |
+| :--- | :--- |
+| `src/` | Interface and platform integration |
+| `src/backend/` | Capture, settings, library, Google Drive sync, link providers |
+| `assets/` | Icons, fonts, translations |
+| `vendor/` | Patched dependencies |
+| `packaging/` | Installer settings and the script that builds installers |
+| `scripts/` | Update manifest and Microsoft Store packaging |
+| `website/` | Project website |
 
 ## Using your own Google Cloud OAuth client (optional)
 
@@ -127,7 +143,7 @@ to you, skip this section entirely.
 4. **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
    - Application type: **Desktop app**
    - Copy both the generated **Client ID** and **Client Secret**.
-5. In Shotcove's Settings window (tray icon → Settings → Advanced), paste **both** the Client ID and Client Secret → click **Connect Google account** → grant access on the Google page that opens in your browser.
+5. In Shotcove's Settings window (**Google Drive** page), switch the OAuth client to your own, paste **both** the Client ID and Client Secret → click **Connect Google account** → grant access on the Google page that opens in your browser.
 
 > **The Client Secret field is required once you supply your own Client ID.**
 > If you leave it empty, Shotcove falls back to its own built-in secret, which
@@ -158,18 +174,14 @@ The screenshots folder is configurable in Settings on every platform.
 
 ## Disclaimer
 
-Shotcove integrates with third-party services — Google Drive, ImgBB, and Catbox — for cloud sync and link sharing. It is not affiliated with or endorsed by any of them. You can connect your own accounts/API keys, and you're responsible for the content you upload through these services and for complying with their terms of use.
+Shotcove integrates with third-party services — Google Drive, ImgBB, Freeimage.host, Catbox, and prnt.sc — for cloud sync and link sharing. It is not affiliated with or endorsed by any of them. You can connect your own accounts/API keys, and you're responsible for the content you upload through these services and for complying with their terms of use.
 
 ## Built with
 
 | Project | Description | License |
 | :--- | :--- | :--- |
-| [Tauri](https://tauri.app) | Lightweight desktop app framework | MIT / Apache-2.0 |
-| [React](https://react.dev) | UI library | MIT |
-| [Tailwind CSS](https://tailwindcss.com) | Utility-first CSS framework | MIT |
-| [Vite](https://vitejs.dev) | Frontend build tool | MIT |
-| [react-icons](https://react-icons.github.io/react-icons) | Icon components | MIT |
-| [TanStack Virtual](https://tanstack.com/virtual) | Virtualized lists/grids | MIT |
+| [GPUI](https://www.gpui.rs) | GPU-accelerated UI framework | Apache-2.0 |
+| [gpui-component](https://github.com/longbridge/gpui-component) | UI components for GPUI | Apache-2.0 |
 | [Manrope](https://manropefont.com) | UI font | OFL-1.1 |
 | [Tokio](https://tokio.rs) | Async runtime | MIT |
 | [reqwest](https://github.com/seanmonstar/reqwest) | HTTP client | MIT / Apache-2.0 |

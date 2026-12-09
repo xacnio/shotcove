@@ -1,7 +1,7 @@
 # Shotcove website
 
-Marketing/docs site for Shotcove. Vite + React, same color palette and font as
-the desktop app (`src/styles.css`). Deployed to GitHub Pages from
+Marketing/docs site for Shotcove, built with Vite + React.
+Deployed to GitHub Pages from
 `.github/workflows/deploy-docs.yml`.
 
 ```bash
@@ -36,9 +36,9 @@ If the repo isn't `xacnio/shotcove` or isn't served at the project-pages path
 
 ## Screenshots
 
-`public/screenshots/{gallery,editor,shortcuts,direct-link}.webp` are real app
-captures, referenced by `src/components/Screenshot.jsx` from the Hero,
+`public/screenshots/{gallery,editor,shortcuts,direct-link}.webp` are
+pictures of the app with demo content. Regenerate them on Windows with
+`cargo run -- --store-screenshots` in the repo root. They are referenced by
+`src/components/Screenshot.jsx` from the Hero,
 Screenshots and Features sections. If one of those files is ever missing, the
-component falls back to a dashed placeholder with capture instructions
-instead of a broken image — see that file for what each one should show if
-you need to retake one.
+component falls back to a dashed placeholder instead of a broken image.

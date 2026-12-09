@@ -1,0 +1,138 @@
+name: 'Build'
+
+# Called by build-artifacts.yml and release.yml.
+on:
+  workflow_call:
+    inputs:
+      os_target:
+        type: string
+        default: 'all'
+
+env:
+  # .cargo/config.toml asks for sccache, a local convenience; rust-cache is used here.
+  RUSTC_WRAPPER: ''
+
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.select.outputs.include }}
+    steps:
+      - id: select
+        env:
+          TARGET: ${{ inputs.os_target }}
+        run: |
+          ALL='[
+            {"os":"windows","runner":"windows-latest","target":"x86_64-pc-windows-msvc","bundles":"nsis,msi","name":"win-x64"},
+            {"os":"windows","runner":"windows-latest","target":"aarch64-pc-windows-msvc","bundles":"nsis,msi","name":"win-arm64"},
+            {"os":"macos","runner":"macos-15","target":"universal-apple-darwin","bundles":"app,dmg","name":"macos-universal"},
+            {"os":"ubuntu","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","bundles":"deb,rpm,appimage","name":"linux-x64"},
+            {"os":"ubuntu","runner":"ubuntu-22.04-arm","target":"aarch64-unknown-linux-gnu","bundles":"deb,rpm","name":"linux-arm64"}
+          ]'
+          echo "include=$(jq -c --arg os "$TARGET" '[.[] | select($os == "all" or .os == $os)]' <<< "$ALL")" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: matrix
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.matrix.outputs.include) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select latest stable Xcode
+        if: matrix.os == 'macos'
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      # A self-signed identity keeps the Screen Recording permission across updates.
+      # `security` can open a GUI prompt on a headless runner, hence the timeouts.
+      - name: Create signing keychain
+        if: matrix.os == 'macos'
+        timeout-minutes: 2
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD=$(uuidgen)
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          echo "KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD" >> "$GITHUB_ENV"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | sed 's/"//g')
+      - name: Import certificate
+        if: matrix.os == 'macos'
+        timeout-minutes: 2
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          CERT_PATH="$RUNNER_TEMP/cert.p12"
+          echo -n "$APPLE_CERTIFICATE" | base64 --decode -o "$CERT_PATH"
+          security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+      # macOS 15 no longer lets a runner mark the certificate as trusted. codesign does not
+      # need that when given the identity's hash, and the signature stays the same.
+      - name: Find the signing identity
+        if: matrix.os == 'macos'
+        timeout-minutes: 1
+        run: |
+          IDENTITY=$(security find-identity -p codesigning "$KEYCHAIN_PATH" | awk '/"Shotcove Self Signed"/ {print $2; exit}')
+          test -n "$IDENTITY"
+          # Fails here, not after the long compile, if signing does not work.
+          cp /bin/echo "$RUNNER_TEMP/sign-test"
+          codesign --force --sign "$IDENTITY" "$RUNNER_TEMP/sign-test"
+          codesign --verify --verbose "$RUNNER_TEMP/sign-test"
+          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+      - name: Install Linux dependencies
+        if: matrix.os == 'ubuntu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config clang cmake patchelf rpm libfuse2 \
+            libssl-dev libdbus-1-dev libx11-dev libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev libxrandr-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev libfreetype6-dev \
+            libpipewire-0.3-dev libgbm-dev libdrm-dev libvulkan1 libgtk-3-dev libappindicator3-dev libxdo-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.name }}
+      - name: Compile
+        if: matrix.os != 'macos'
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      # The ScreenCaptureKit Swift build fails on CI, so macOS uses xcap.
+      - name: Compile universal binary
+        if: matrix.os == 'macos'
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          cargo build --release --locked --no-default-features --target aarch64-apple-darwin
+          cargo build --release --locked --no-default-features --target x86_64-apple-darwin
+          mkdir -p target/universal-apple-darwin/release
+          lipo -create -output target/universal-apple-darwin/release/shotcove \
+            target/aarch64-apple-darwin/release/shotcove target/x86_64-apple-darwin/release/shotcove
+      - name: Package and sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: ${{ matrix.os == 'windows' && 'python' || 'python3' }} packaging/package.py --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shotcove-${{ matrix.name }}
+          path: |
+            target/*/release/bundle/*/*.msi*
+            target/*/release/bundle/*/*.exe*
+            target/*/release/bundle/*/*.dmg
+            target/*/release/bundle/*/*.app.tar.gz*
+            target/*/release/bundle/*/*.deb*
+            target/*/release/bundle/*/*.rpm*
+            target/*/release/bundle/*/*.AppImage*
+          if-no-files-found: error
