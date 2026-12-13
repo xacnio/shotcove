@@ -340,6 +340,14 @@ pub fn show_onboarding(cx: &mut App) {
 pub fn startup(gallery_visible: bool, cx: &mut App) {
     platform::register_application_id();
     let settings = current_config();
+    // The Store shortcut cannot carry a "run as administrator" flag, so ask here.
+    if !cfg!(debug_assertions)
+        && platform::is_packaged()
+        && settings.run_as_admin
+        && !platform::is_elevated()
+    {
+        platform::restart_as_admin();
+    }
     // A development build must not take over the installed startup entry.
     if !cfg!(debug_assertions) && !platform::is_build_output() {
         platform::update_start_menu_shortcut(settings.run_as_admin);
