@@ -326,10 +326,19 @@ pub fn restart_as_admin() {
             core::{w, PCWSTR},
             Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
         };
-        let Ok(executable) = std::env::current_exe() else {
-            return;
+        // A packaged exe cannot be elevated by path; its app entry can.
+        let target = if is_packaged() {
+            match package_family_name() {
+                Some(family) => format!("shell:AppsFolder\\{family}!SHOTCOVE"),
+                None => return,
+            }
+        } else {
+            match std::env::current_exe() {
+                Ok(executable) => executable.to_string_lossy().into_owned(),
+                Err(_) => return,
+            }
         };
-        let executable = wide(&executable.to_string_lossy());
+        let executable = wide(&target);
         let started = unsafe {
             ShellExecuteW(
                 None,
@@ -365,8 +374,18 @@ pub fn create_admin_autostart() -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-        let command = format!("\"{}\" {AUTOSTART_ARGUMENT}", executable.display());
+        let command = if is_packaged() {
+            // The exe inside the package cannot be started by path; the app entry can,
+            // and RunAs from this elevated task keeps it elevated.
+            let family = package_family_name().ok_or("no package family name")?;
+            format!(
+                "powershell -NoProfile -WindowStyle Hidden -Command Start-Process \
+                 'shell:AppsFolder\\{family}!SHOTCOVE' -ArgumentList '{AUTOSTART_ARGUMENT}' -Verb RunAs"
+            )
+        } else {
+            let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+            format!("\"{}\" {AUTOSTART_ARGUMENT}", executable.display())
+        };
         let arguments = [
             "/create", "/f", "/tn", "Shotcove", "/tr", &command, "/sc", "onlogon", "/rl", "highest",
         ];
@@ -383,6 +402,26 @@ pub fn remove_admin_autostart() {
     }
     #[cfg(windows)]
     schtasks(&["/delete", "/f", "/tn", "Shotcove"]);
+}
+
+#[cfg(windows)]
+fn package_family_name() -> Option<String> {
+    extern "system" {
+        fn GetCurrentPackageFamilyName(length: *mut u32, name: *mut u16) -> u32;
+    }
+    let mut length = 0u32;
+    unsafe {
+        GetCurrentPackageFamilyName(&mut length, std::ptr::null_mut());
+        if length == 0 {
+            return None;
+        }
+        let mut buffer = vec![0u16; length as usize];
+        if GetCurrentPackageFamilyName(&mut length, buffer.as_mut_ptr()) != 0 {
+            return None;
+        }
+        let end = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
+        Some(String::from_utf16_lossy(&buffer[..end]))
+    }
 }
 
 /// Installed as MSIX, updated by the Microsoft Store.
