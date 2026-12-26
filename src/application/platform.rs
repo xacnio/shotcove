@@ -12,6 +12,9 @@ use std::{
 const AUTOSTART_NAME: &str = "Shotcove";
 /// Command line flag of a start with the session.
 pub const AUTOSTART_ARGUMENT: &str = "--autostart";
+/// Command line flag of the elevated copy, which must wait for the one it replaces to leave.
+#[cfg(windows)]
+const REPLACE_ARGUMENT: &str = "--replace";
 
 /// Shared with earlier releases, so only one of them runs.
 pub const INSTANCE_NAME: &str = "Local\\ShotcoveSingleInstanceMutex";
@@ -46,23 +49,39 @@ pub fn single_instance(argument: Option<&Path>) -> Instance {
 
 #[cfg(windows)]
 fn claim(name: &str, port: u16, argument: Option<&Path>) -> Instance {
+    let replaces = std::env::args_os().any(|argument| argument == REPLACE_ARGUMENT);
+    let patience = Duration::from_secs(if replaces { 30 } else { 0 });
+    claim_within(patience, name, port, argument)
+}
+
+/// Gives the instance that holds the claim `patience` to leave.
+#[cfg(windows)]
+fn claim_within(patience: Duration, name: &str, port: u16, argument: Option<&Path>) -> Instance {
     use windows::{
         core::PCWSTR,
         Win32::{
-            Foundation::{GetLastError, ERROR_ALREADY_EXISTS},
+            Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS},
             System::Threading::CreateMutexW,
         },
     };
     let name = wide(name);
-    // Released by Windows when the process ends.
-    let Ok(_mutex) = (unsafe { CreateMutexW(None, true, PCWSTR(name.as_ptr())) }) else {
-        return Instance::First(None);
-    };
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        signal(port, argument);
-        return Instance::Second;
+    let deadline = std::time::Instant::now() + patience;
+    loop {
+        // Released by Windows when the process ends.
+        let Ok(mutex) = (unsafe { CreateMutexW(None, true, PCWSTR(name.as_ptr())) }) else {
+            return Instance::First(None);
+        };
+        if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+            return Instance::First(listen(port));
+        }
+        // An open handle would keep the name taken after the other instance left.
+        let _ = unsafe { CloseHandle(mutex) };
+        if std::time::Instant::now() >= deadline {
+            signal(port, argument);
+            return Instance::Second;
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
-    Instance::First(listen(port))
 }
 
 /// Set for the copy that replaces this one, which must wait for it to leave.
@@ -339,12 +358,13 @@ pub fn restart_as_admin() {
             }
         };
         let executable = wide(&target);
+        let arguments = wide(REPLACE_ARGUMENT);
         let started = unsafe {
             ShellExecuteW(
                 None,
                 w!("runas"),
                 PCWSTR(executable.as_ptr()),
-                PCWSTR::null(),
+                PCWSTR(arguments.as_ptr()),
                 PCWSTR::null(),
                 SW_SHOWNORMAL,
             )
@@ -586,6 +606,36 @@ mod tests {
             launches.recv_blocking().unwrap().as_deref(),
             Some(file.path())
         );
+    }
+
+    #[test]
+    fn a_replacing_launch_waits_for_the_first_one_to_leave() {
+        use windows::{
+            core::PCWSTR,
+            Win32::{Foundation::CloseHandle, System::Threading::CreateMutexW},
+        };
+        let name = format!("Local\\ShotcoveReplaceTest{}", std::process::id());
+        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let held = wide(&name);
+        let held = unsafe { CreateMutexW(None, false, PCWSTR(held.as_ptr())) }.unwrap();
+        let brief = Duration::from_millis(300);
+        assert!(matches!(
+            claim_within(brief, &name, port, None),
+            Instance::Second
+        ));
+        let replacement =
+            std::thread::spawn(move || claim_within(Duration::from_secs(10), &name, port, None));
+        std::thread::sleep(brief);
+        assert!(!replacement.is_finished());
+        unsafe { CloseHandle(held) }.unwrap();
+        assert!(matches!(
+            replacement.join().unwrap(),
+            Instance::First(Some(_))
+        ));
     }
 
     #[test]
